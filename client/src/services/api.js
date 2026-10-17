@@ -119,4 +119,42 @@ export const getGalleryZipDownloadUrl = (code) => {
   return `${API_BASE_URL}/gallery/${code.toUpperCase()}/download`;
 };
 
+/**
+ * Fetches server payment configuration (pricing, Stripe mode).
+ * @returns {Promise<Object>}
+ */
+export const getPaymentConfig = async () => {
+  const response = await api.get('/payments/config');
+  return response.data;
+};
+
+/**
+ * Creates a Stripe checkout session for a gallery upgrade.
+ * @param {string} galleryCode - Gallery code to upgrade
+ * @returns {Promise<Object>} { url, sessionId, isMock }
+ */
+export const createCheckoutSession = async (galleryCode) => {
+  const response = await api.post('/payments/create-checkout-session', {
+    galleryCode: galleryCode.toUpperCase(),
+  });
+  return response.data;
+};
+
+/**
+ * Verifies checkout session after redirect back to the client.
+ * @param {string} sessionId - Checkout session ID
+ * @param {string} galleryCode - Gallery code
+ * @returns {Promise<Object>}
+ */
+export const verifyPaymentSession = async (sessionId, galleryCode) => {
+  const response = await api.get('/payments/verify-session', {
+    params: {
+      sessionId,
+      galleryCode: galleryCode?.toUpperCase(),
+    },
+  });
+  return response.data;
+};
+
 export default api;
+

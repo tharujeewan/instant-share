@@ -1,11 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useSearchParams, Link } from 'react-router-dom';
-import { getGallery, getGalleryZipDownloadUrl } from '../services/api.js';
+import { getGallery, getGalleryZipDownloadUrl, verifyPaymentSession } from '../services/api.js';
 import { PhotoCard } from '../components/PhotoCard.jsx';
 import { PhotoLightbox } from '../components/PhotoLightbox.jsx';
 import { UploadModal } from '../components/UploadModal.jsx';
 import { SendTextModal } from '../components/SendTextModal.jsx';
 import { SendDocumentModal } from '../components/SendDocumentModal.jsx';
+import { UpgradeModal } from '../components/UpgradeModal.jsx';
 import {
   UploadCloud,
   Download,
@@ -23,6 +24,9 @@ import {
   File,
   Plus,
   Clock,
+  PartyPopper,
+  CreditCard,
+  X,
 } from 'lucide-react';
 
 // ─────────────────────────────────────────────
@@ -83,6 +87,12 @@ export const GalleryPage = () => {
   const [isUploadOpen, setIsUploadOpen]     = useState(false);
   const [isTextOpen, setIsTextOpen]         = useState(false);
   const [isDocumentOpen, setIsDocumentOpen] = useState(false);
+  const [isUpgradeOpen, setIsUpgradeOpen]   = useState(false);
+
+  // Upgrade / Payment status
+  const [isVerifyingPayment, setIsVerifyingPayment] = useState(false);
+  const [upgradeSuccessMessage, setUpgradeSuccessMessage] = useState('');
+  const [upgradeCanceled, setUpgradeCanceled] = useState(false);
 
   // Password
   const [password, setPassword]           = useState('');
@@ -91,8 +101,6 @@ export const GalleryPage = () => {
 
   // Countdown
   const [timeRemaining, setTimeRemaining] = useState(null);
-
-
 
   const fetchGalleryData = async (passwordInput = '') => {
     if (!code) return;
@@ -131,6 +139,45 @@ export const GalleryPage = () => {
   };
 
   useEffect(() => { fetchGalleryData(); }, [code]);
+
+  // Handle Stripe / Mock checkout return verification
+  useEffect(() => {
+    const isUpgraded = searchParams.get('upgraded') === 'true';
+    const sessionId = searchParams.get('session_id');
+    const isCanceled = searchParams.get('canceled') === 'true';
+
+    if (isCanceled) {
+      setUpgradeCanceled(true);
+      const updated = new URLSearchParams(searchParams);
+      updated.delete('canceled');
+      setSearchParams(updated, { replace: true });
+      setTimeout(() => setUpgradeCanceled(false), 6000);
+    }
+
+    if (isUpgraded && sessionId && code) {
+      setIsVerifyingPayment(true);
+      verifyPaymentSession(sessionId, code)
+        .then((res) => {
+          if (res.success && res.data?.gallery) {
+            setGallery(res.data.gallery);
+            setUpgradeSuccessMessage('🎉 Payment confirmed! Your gallery has been upgraded to Premium for 7 days.');
+            // Clean URL query parameters
+            const updated = new URLSearchParams(searchParams);
+            updated.delete('upgraded');
+            updated.delete('session_id');
+            updated.delete('is_mock');
+            setSearchParams(updated, { replace: true });
+            fetchGalleryData(password);
+          }
+        })
+        .catch((err) => {
+          console.error('[Payment] Verification error:', err);
+        })
+        .finally(() => {
+          setIsVerifyingPayment(false);
+        });
+    }
+  }, [code, searchParams]);
 
   // Live countdown
   useEffect(() => {
@@ -223,6 +270,43 @@ export const GalleryPage = () => {
   return (
     <div className="space-y-6 py-6">
 
+      {/* ── Payment Verification Notification ── */}
+      {isVerifyingPayment && (
+        <div className="glass-panel px-5 py-3 rounded-2xl border border-indigo-500/30 bg-indigo-500/10 flex items-center justify-center gap-3 text-sm text-indigo-300 animate-pulse">
+          <Loader2 className="w-4 h-4 animate-spin text-indigo-400" />
+          <span>Verifying your payment and upgrading gallery...</span>
+        </div>
+      )}
+
+      {/* ── Payment Success Notification ── */}
+      {upgradeSuccessMessage && (
+        <div className="glass-panel px-5 py-3.5 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 flex items-center justify-between gap-3 text-sm text-emerald-300">
+          <div className="flex items-center gap-2.5">
+            <PartyPopper className="w-5 h-5 text-emerald-400 shrink-0" />
+            <span>{upgradeSuccessMessage}</span>
+          </div>
+          <button
+            onClick={() => setUpgradeSuccessMessage('')}
+            className="p-1 rounded-lg hover:bg-emerald-500/20 text-emerald-400/80 hover:text-white transition-colors cursor-pointer"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
+      {/* ── Checkout Canceled Notification ── */}
+      {upgradeCanceled && (
+        <div className="glass-panel px-5 py-3 rounded-2xl border border-slate-700 bg-slate-900/60 flex items-center justify-between gap-3 text-xs text-slate-400">
+          <span>Checkout was canceled. Your gallery remains active on its current plan.</span>
+          <button
+            onClick={() => setUpgradeCanceled(false)}
+            className="p-1 rounded-lg hover:bg-slate-800 text-slate-400 hover:text-white transition-colors cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* ── Expiry Timer ── */}
       {timeRemaining && (
         <div className="glass-panel px-5 py-3 rounded-2xl border border-indigo-500/10 bg-indigo-500/5 flex flex-wrap items-center justify-center gap-3 text-xs">
@@ -258,7 +342,7 @@ export const GalleryPage = () => {
               </button>
             </div>
             {copied && <span className="text-xs text-emerald-400">Copied!</span>}
-            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${isPremium ? 'bg-gradient-to-r from-amber-500 to-orange-600 text-white' : 'bg-slate-800 text-slate-300'}`}>
+            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${isPremium ? 'bg-gradient-to-r from-amber-500 to-orange-600 text-white shadow-sm' : 'bg-slate-800 text-slate-300'}`}>
               {gallery?.plan}
             </span>
           </div>
@@ -284,8 +368,17 @@ export const GalleryPage = () => {
           </div>
         </div>
 
-        {/* Action buttons — change by active tab (Only shown if we are the owner who just created it, indicated by search query param `?owner=true` or similar, or we can look for `?tab=` since that is passed directly on redirection) */}
+        {/* Action buttons */}
         <div className="flex items-center gap-2 flex-wrap">
+          {!isPremium && (
+            <button
+              onClick={() => setIsUpgradeOpen(true)}
+              className="flex items-center gap-1.5 px-4 py-2.5 text-sm font-bold rounded-xl bg-gradient-to-r from-amber-500 to-orange-600 hover:from-amber-400 hover:to-orange-500 text-white shadow-lg shadow-orange-600/25 active:scale-95 transition-all cursor-pointer"
+            >
+              <Sparkles className="w-4 h-4 fill-white" /> Upgrade to Premium ($3)
+            </button>
+          )}
+
           {searchParams.get('owner') === 'true' && (
             <>
               {activeTab === 'photos' && (
@@ -322,10 +415,14 @@ export const GalleryPage = () => {
                 <Download className="w-4 h-4 text-indigo-400" /> ZIP
               </a>
             ) : (
-              <Link to="/pricing" className="flex items-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-xl bg-slate-900 border border-slate-800 text-slate-500 hover:text-indigo-300 hover:border-indigo-500/30 transition-all relative group" title="Premium only">
-                <Lock className="w-3.5 h-3.5" /> ZIP
-                <span className="absolute -top-2 -right-1 bg-indigo-500 text-white text-[8px] font-bold px-1.5 py-0.5 rounded-full">PRO</span>
-              </Link>
+              <button
+                onClick={() => setIsUpgradeOpen(true)}
+                className="flex items-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-xl bg-slate-900 border border-slate-800 text-slate-400 hover:text-indigo-300 hover:border-indigo-500/30 transition-all relative group cursor-pointer"
+                title="Upgrade to Premium to download ZIP"
+              >
+                <Lock className="w-3.5 h-3.5 text-amber-400" /> ZIP
+                <span className="absolute -top-2 -right-1 bg-amber-500 text-slate-950 text-[8px] font-black px-1.5 py-0.5 rounded-full">PRO</span>
+              </button>
             )
           )}
         </div>
@@ -336,11 +433,14 @@ export const GalleryPage = () => {
         <div className="glass-panel p-4 rounded-2xl border border-slate-800/80 flex flex-col sm:flex-row items-center justify-between gap-3">
           <div>
             <span className="text-[9px] font-bold text-slate-500 uppercase tracking-widest bg-slate-900 px-1.5 py-0.5 rounded border border-slate-800 mr-2">Sponsor</span>
-            <span className="text-xs text-slate-400">Go ad-free with 7-day galleries. Upgrade to Premium!</span>
+            <span className="text-xs text-slate-400">Go ad-free with 7-day galleries and ZIP exports. Upgrade to Premium!</span>
           </div>
-          <Link to="/pricing" className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 border border-indigo-500/25 transition-all whitespace-nowrap">
-            <Sparkles className="w-3.5 h-3.5 fill-indigo-300/10" /> Upgrade $3/mo
-          </Link>
+          <button
+            onClick={() => setIsUpgradeOpen(true)}
+            className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 border border-indigo-500/25 transition-all whitespace-nowrap cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5 fill-indigo-300/10 text-amber-400" /> Upgrade for $3
+          </button>
         </div>
       )}
 
@@ -546,6 +646,13 @@ export const GalleryPage = () => {
         onClose={() => setIsDocumentOpen(false)}
         galleryCode={code}
         onSuccess={() => fetchGalleryData(password)}
+      />
+
+      <UpgradeModal
+        isOpen={isUpgradeOpen}
+        onClose={() => setIsUpgradeOpen(false)}
+        galleryCode={code}
+        onUpgradeSuccess={() => fetchGalleryData(password)}
       />
 
       <PhotoLightbox

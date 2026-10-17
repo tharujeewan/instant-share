@@ -30,6 +30,7 @@ model Gallery {
   photos       Photo[]
   textNotes    TextNote[]
   documents    Document[]
+  payments     Payment[]
 }
 
 model TextNote {
@@ -62,5 +63,18 @@ model Photo {
   filename  String?
   size      Int?
   createdAt DateTime @default(now())
+}
+
+model Payment {
+  id              String   @id @default(uuid())
+  galleryId       String
+  gallery         Gallery  @relation(fields: [galleryId], references: [id], onDelete: Cascade)
+  stripeSessionId String?  @unique
+  amount          Int      @default(300) // In cents: 300 = $3.00 USD
+  currency        String   @default("usd")
+  status          String   @default("PENDING") // PENDING, COMPLETED, FAILED
+  provider        String   @default("stripe")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
 }
 

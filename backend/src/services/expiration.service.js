@@ -1,8 +1,9 @@
 import prisma from '../config/db.js';
 import cloudinary from '../config/cloudinary.js';
 
-// Track scheduled timeouts so we don't double-schedule the same gallery
+// Track scheduled timeouts so we can cancel and re-schedule on plan upgrades
 const scheduledGalleries = new Set();
+const scheduledTimeouts = new Map();
 
 /**
  * Returns true if the gallery's expiresAt timestamp is in the past.
@@ -67,6 +68,7 @@ export const purgeExpiredGallery = async (gallery) => {
     prisma.textNote.deleteMany({ where: { galleryId: gallery.id } }),
     prisma.document.deleteMany({ where: { galleryId: gallery.id } }),
     prisma.photo.deleteMany({ where: { galleryId: gallery.id } }),
+    prisma.payment.deleteMany({ where: { galleryId: gallery.id } }),
     prisma.gallery.delete({ where: { id: gallery.id } }),
   ]);
 
@@ -75,15 +77,33 @@ export const purgeExpiredGallery = async (gallery) => {
   error.statusCode = 410;
   throw error;
 };
+
+/**
+ * Cancels any existing scheduled cleanup timer for a gallery.
+ * @param {string} galleryId
+ */
+export const cancelScheduledCleanup = (galleryId) => {
+  if (scheduledTimeouts.has(galleryId)) {
+    clearTimeout(scheduledTimeouts.get(galleryId));
+    scheduledTimeouts.delete(galleryId);
+  }
+  scheduledGalleries.delete(galleryId);
+};
+
 /**
  * Schedules automatic cleanup for a single gallery via setTimeout.
  * The timeout fires exactly when the gallery's expiresAt is reached.
- * Safe to call multiple times — won't double-schedule the same gallery.
+ * Safe to call multiple times — won't double-schedule the same gallery unless force: true.
  *
  * @param {{ id: string, code: string, expiresAt: Date }} gallery
+ * @param {{ force?: boolean }} [options]
  */
-export const scheduleGalleryCleanup = (gallery) => {
-  if (scheduledGalleries.has(gallery.id)) return; // already scheduled
+export const scheduleGalleryCleanup = (gallery, { force = false } = {}) => {
+  if (force) {
+    cancelScheduledCleanup(gallery.id);
+  } else if (scheduledGalleries.has(gallery.id)) {
+    return; // already scheduled
+  }
 
   const msUntilExpiry = new Date(gallery.expiresAt).getTime() - Date.now();
 
@@ -102,6 +122,7 @@ export const scheduleGalleryCleanup = (gallery) => {
         }
       } finally {
         scheduledGalleries.delete(gallery.id);
+        scheduledTimeouts.delete(gallery.id);
       }
     });
     return;
@@ -112,8 +133,10 @@ export const scheduleGalleryCleanup = (gallery) => {
   const minutesLeft = Math.round(msUntilExpiry / 1000 / 60);
   console.log(`[Scheduler] Gallery ${gallery.code} will be cleaned up in ${minutesLeft} minute(s).`);
 
-  setTimeout(async () => {
+  const timeoutId = setTimeout(async () => {
     scheduledGalleries.delete(gallery.id);
+    scheduledTimeouts.delete(gallery.id);
+
     try {
       const full = await prisma.gallery.findUnique({
         where: { id: gallery.id },
@@ -129,6 +152,8 @@ export const scheduleGalleryCleanup = (gallery) => {
       }
     }
   }, msUntilExpiry);
+
+  scheduledTimeouts.set(gallery.id, timeoutId);
 };
 
 /**

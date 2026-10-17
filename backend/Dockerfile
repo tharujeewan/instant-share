@@ -7,10 +7,11 @@ WORKDIR /app
 COPY package*.json ./
 
 # Install dependencies
-RUN npm ci --only=production
+RUN npm ci --omit=dev
 
 # Copy prisma schema and generate client
 COPY prisma ./prisma
+COPY prisma.config.ts* ./
 RUN npx prisma generate
 
 # Copy backend source code
